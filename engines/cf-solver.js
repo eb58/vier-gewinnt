@@ -214,7 +214,9 @@ export class Board {
   // Bequemer Einstieg fuer FEN und Tests, nicht im Suchkern - die Pruefung kostet dort
   // nichts. Ohne sie liefert eine volle Spalte das Zug-Bit 0, und doMoveBit vertauscht dann
   // den Spieler am Zug, ohne einen Stein zu setzen: die Stellung waere still verfaelscht.
+  // Dasselbe gilt fuer Spalten ausserhalb des Bretts, etwa aus einer fehlerhaften FEN.
   doMove = (col) => {
+    if (!Number.isInteger(col) || col < 0 || col >= COLS) throw new Error(`Ungueltige Spalte: ${col + 1}`)
     if (!this.canPlay(col)) throw new Error(`Spalte ${col + 1} ist voll`)
     this.moveBit(col)
     this.doMoveBit(outLo, outHi)
@@ -556,6 +558,16 @@ export const solve = (board, opts = {}) => {
   }
 }
 
+// Waehlt aus den bewiesenen Schranken { col, min, max } je Zug, Reihenfolge wie in der Suche.
+// Sind alle Zuege aufgeloest (min === max), ist das schlicht der beste. Reicht die Zeit nicht,
+// zaehlt zuerst ein sicheres Remis oder besser. Sonst ist ein offener Zug einem bewiesenen
+// Verlust vorzuziehen: erst einer, der noch gewinnen kann, dann einer, der noch Remis haelt.
+export const chooseMove = (candidates) => {
+  const safest = candidates.reduce((a, b) => (b.min > a.min ? b : a))
+  if (safest.min >= 0) return safest
+  return candidates.find((c) => c.max > 0) ?? candidates.find((c) => c.max === 0) ?? safest
+}
+
 let moveGenerator = null
 
 export const findBestMove = (board, opts = {}) => {
@@ -574,34 +586,32 @@ export const findBestMove = (board, opts = {}) => {
   if (n < 0) return { bestMove: playable[0], score: lossScore(board.cntMoves), solved: true, nodes: 0, elapsedTime: seconds() }
   const order = Array.from({ length: n }, (_, i) => cols[i])
 
-  let best = order[0]
-  let bestScore = -Infinity
+  // Schranken je Zug aus Sicht des Ziehenden; ein nicht mehr untersuchter Zug bleibt offen.
+  const candidates = order.map((col) => ({ col, min: -Infinity, max: Infinity }))
   let nodes = 0
   let solved = true
 
-  for (const c of order) {
+  for (const candidate of candidates) {
     // Restbudget statt vollem Budget je Zug, sonst dauert die Wurzel ein Vielfaches davon.
     const left = deadline - Date.now()
     if (left <= 0) {
       solved = false
       break
     }
-    board.moveBit(c)
+    board.moveBit(candidate.col)
     const bLo = outLo
     const bHi = outHi
     board.doMoveBit(bLo, bHi)
     const r = solve(board, { ...opts, maxThinkingTime: left })
     board.undoMoveBit(bLo, bHi)
     nodes += r.nodes
-    if (!r.solved) {
-      solved = false
-      continue
-    }
-    if (-r.score > bestScore) {
-      bestScore = -r.score
-      best = c
-    }
+    if (!r.solved) solved = false
+    candidate.min = 0 - r.max // 0 - x statt -x, damit Remis +0 bleibt
+    candidate.max = 0 - r.min
   }
+
+  const chosen = chooseMove(candidates)
+  const best = chosen.col
 
   // Absichtlicher Fehler fuer die schwaecheren Stufen. Ein Solver kann nicht schlechter
   // spielen, nur weniger wissen - und mit Buch weiss er in der Eroeffnung alles. Ohne
@@ -617,7 +627,7 @@ export const findBestMove = (board, opts = {}) => {
     bestKnownMove: best,
     blundered: played !== best,
     candidates: order.length, // Zuege, die nicht sofort verlieren - bei 1 gibt es nichts zu verschlechtern
-    score: bestScore === -Infinity ? undefined : bestScore,
+    score: chosen.min === chosen.max ? chosen.min : undefined, // nur ein bewiesener Wert
     solved,
     nodes,
     elapsedTime: seconds()

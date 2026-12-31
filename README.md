@@ -16,7 +16,7 @@ https://eb58.github.io/vier-gewinnt/
 - Zug zurücknehmen
 - KI kann optional beginnen
 - Punkteanzeige, Zugzähler und Engine-Statistiken
-- KI-Suche in einem Web Worker, damit die Oberfläche bei hohen Suchtiefen bedienbar bleibt
+- KI-Suche in einem Web Worker, damit die Oberfläche auch bei langer Bedenkzeit bedienbar bleibt
 - Responsive Oberfläche ohne Build-Schritt
 
 ## Starten
@@ -88,13 +88,17 @@ Testdatei einen eigenen Cache, daher können Knotenzahlen zwischen Läufen varii
 ## Stellung analysieren
 
 Eine Stellung lässt sich auch direkt in der Konsole untersuchen. Die Argumente
-sind Zugfolge, maximale Suchtiefe und maximale Denkzeit in Millisekunden:
+sind Zugfolge, maximale Bedenkzeit in Millisekunden (Standard: 10000) und
+optional die Buchdatei (Standard: `data/book-8.bin`):
 
 ```bash
-npm run analyze -- 14141 6 1000
+npm run analyze -- 14141 1000
 ```
 
-Die Zugfolge verwendet die Spaltennummern `1` bis `7`.
+Die Zugfolge verwendet die Spaltennummern `1` bis `7`, andere Zeichen und volle
+Spalten führen zu einer Fehlermeldung. In der Ausgabe zählt `bestMove` die Spalten
+ab `0`. `score` gilt aus Sicht des Spielers am Zug: positiv heißt Gewinn, `0` Remis,
+negativ Verlust.
 
 ## Steuerung
 
@@ -106,12 +110,19 @@ Die Zugfolge verwendet die Spaltennummern `1` bis `7`.
 
 ## KI-Stufen
 
-| Stufe | Maximale Suchtiefe |
-| --- | ---: |
-| Locker | 8 |
-| Club | 13 |
-| Profi | 18 |
-| Meister | 23 |
+| Stufe | Maximale Bedenkzeit | Fehlerrate |
+| --- | ---: | ---: |
+| Locker | 0,7 s | 50 % |
+| Club | 1,6 s | 25 % |
+| Profi | 3,2 s | 5 % |
+| Meister | 9 s | 0 % |
+
+Die Fehlerrate gibt an, wie oft die KI absichtlich einen anderen als den besten
+bekannten Zug spielt. Einen sofortigen Gewinn nimmt sie immer mit, und sie wählt
+dabei nur Züge, nach denen der Gegner nicht sofort gewinnen kann. Reicht die
+Bedenkzeit nicht für alle Züge, zieht sie einen noch offenen Zug einem bewiesenen
+Verlust vor. Die Tipp-Funktion macht keine absichtlichen Fehler und rechnet
+höchstens 2,6 s.
 
 Die produktive Engine unter `engines/cf-solver.js` ist ein vollständiger Solver nach dem Vorbild von Pascal Pons: 49-Bit-Bitboard, exakter Score `(43 − Steine) / 2`, Zugordnung nach erzeugten Drohungen, Spiegelsymmetrie und Null-Fenster-Suche über den Score. Mit dem Eröffnungsbuch in `data/book-8.bin` (77.179 Stellungen mit acht Steinen) ist Vier Gewinnt vollständig gelöst: das leere Brett ergibt Score 1, der Anziehende gewinnt mit dem 41. Stein.
 
@@ -131,7 +142,8 @@ Die produktive Engine unter `engines/cf-solver.js` ist ein vollständiger Solver
 ├── run.js          # CLI zur Analyse einer Stellung
 ├── playwright.config.js # Headless-UI-Testkonfiguration
 ├── tests/          # Engine-, Worker- und UI-Tests
-├── data/           # Teststellungen
+├── tools/          # Buchgenerator, Benchmark und Hilfsskripte
+├── data/           # Teststellungen und Eröffnungsbuch
 └── README.md
 ```
 

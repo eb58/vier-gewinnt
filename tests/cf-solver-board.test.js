@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest'
-import { Board, COLS, ROWS, solve, findBestMove as solverFindBestMove, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
+import { describe, expect, test, vi } from 'vitest'
+import { Board, COLS, ROWS, chooseMove, solve, findBestMove as solverFindBestMove, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
 
 const range = (n) => [...Array(n).keys()]
 const snapshot = (board) => ({
@@ -84,6 +84,17 @@ describe('SOLVER-BOARD', () => {
     expect(board.getHeightOfCol(0)).toBe(ROWS)
     expect(() => board.doMove(0)).toThrow(/voll/)
     expect(() => board.undoMove(1)).toThrow(/leer/)
+  })
+
+  test.each([-1, COLS, 1.5, NaN, undefined])('lehnt die ungueltige Spalte %s ab, ohne das Brett zu veraendern', (col) => {
+    const board = new Board('44')
+    const before = snapshot(board)
+    expect(() => board.doMove(col)).toThrow(/Ungueltige Spalte/)
+    expect(snapshot(board)).toEqual(before)
+  })
+
+  test.each(['8', '0', '4x4', '48'])('lehnt die ungueltige Zugfolge %s ab', (moves) => {
+    expect(() => new Board(moves)).toThrow(/Ungueltige Spalte/)
   })
 })
 
@@ -188,5 +199,47 @@ describe('SOLVER: Abbruch und Tabelle', () => {
     expect(board.isWinningMove(2)).toBe(false) // nicht der eigene Gewinn
     const opts = { maxThinkingTime: 10000 }
     expect(solverFindBestMove(board, opts).bestMove).toBe(2)
+  })
+
+  test('zieht bei Zeitablauf einen offenen Zug dem bewiesenen Verlust vor', () => {
+    setBook(null)
+    resetTranspositionTables()
+    // Spalte 4 kommt in der Zugordnung zuerst und verliert (-5), Spalte 3 gewinnt (+4).
+    const board = new Board('656111255627271542471671672526')
+    const before = snapshot(board)
+    expect(solverFindBestMove(board)).toMatchObject({ bestMove: 2, score: 4, solved: true })
+
+    // Kuenstliche Uhr: Die Zeit laeuft genau dann ab, wenn der erste Zug aufgeloest ist.
+    resetTranspositionTables()
+    let now = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const onBound = ({ min, max }) => { if (min === max) now = 1000 }
+      const r = solverFindBestMove(board, { maxThinkingTime: 1000, onBound })
+      expect(r).toMatchObject({ bestMove: 2, solved: false })
+      expect(r.score).toBeUndefined()
+    } finally {
+      clock.mockRestore()
+    }
+    expect(snapshot(board)).toEqual(before)
+  })
+})
+
+describe('SOLVER: Zugwahl aus bewiesenen Schranken', () => {
+  const zug = (col, min, max) => ({ col, min, max })
+  const offen = (col) => zug(col, -Infinity, Infinity)
+
+  test.each([
+    ['alles aufgeloest: bester Score', [zug(3, -2, -2), zug(2, 5, 5), zug(4, 0, 0)], 2],
+    ['Gleichstand: Reihenfolge der Suche', [zug(3, 1, 1), zug(2, 1, 1)], 3],
+    ['nur Verluste: laengster Widerstand', [zug(3, -5, -5), zug(2, -1, -1)], 2],
+    ['sicheres Remis vor offenem Zug', [offen(3), zug(2, 0, 0)], 2],
+    ['bewiesener Gewinn ohne genauen Score vor Remis', [zug(3, 0, 0), zug(2, 1, 7)], 2],
+    ['offener Zug vor bewiesenem Verlust', [zug(3, -2, -2), offen(2), offen(4)], 2],
+    ['Gewinnchance vor hoechstens Remis', [zug(3, -9, 0), zug(2, -9, 4)], 2],
+    ['moegliches Remis vor bewiesenem Verlust', [zug(3, -1, -1), zug(2, -9, 0)], 2],
+    ['nichts untersucht: erster Zug', [offen(3), offen(2)], 3]
+  ])('%s', (_, candidates, expected) => {
+    expect(chooseMove(candidates).col).toBe(expected)
   })
 })
