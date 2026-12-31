@@ -334,6 +334,13 @@ let openingBook = null
 export const setBook = (book) => { openingBook = book }
 export const getBook = () => openingBook
 
+// Exakter Score der Stellung aus dem Buch, undefined ohne Buch oder ohne Eintrag.
+const bookScore = (board) => {
+  if (openingBook === null || board.cntMoves !== openingBook.ply) return undefined
+  board.canonicalKey()
+  return lookupBook(openingBook, outLo, outHi)
+}
+
 const SEARCH_ABORTED = Symbol('solver-aborted')
 const TIME_CHECK_MASK = 1023
 const CENTER_ORDER = [3, 2, 4, 1, 5, 0, 6]
@@ -450,8 +457,7 @@ class Solver {
     if (stones === AREA) return 0
 
     if (openingBook !== null && stones === openingBook.ply) {
-      board.canonicalKey()
-      const booked = lookupBook(openingBook, outLo, outHi)
+      const booked = bookScore(board)
       if (booked !== undefined) return booked
     }
 
@@ -545,9 +551,10 @@ export const createMoveGenerator = () => {
 
 // Binaere Suche ueber den Score, jeder Schritt eine Suche mit leerem Fenster. Mit `enough`
 // endet sie, sobald ein Score von mindestens `enough` bewiesen ist - auch ohne exakten Wert,
-// dann bleibt solved false und nur die Schranken gelten.
+// dann bleibt solved false und nur die Schranken gelten. `provenMin` ist eine untere Schranke,
+// die der Aufrufer schon bewiesen hat.
 export const solve = (board, opts = {}) => {
-  const settings = { maxThinkingTime: 60000, ttBits: 22, enough: Infinity, ...opts }
+  const settings = { maxThinkingTime: 60000, ttBits: 22, enough: Infinity, provenMin: -Infinity, ...opts }
   const start = performance.now()
   const info = { nodes: 0, stopAt: Date.now() + settings.maxThinkingTime }
   const timeOut = () => Date.now() >= info.stopAt
@@ -561,7 +568,7 @@ export const solve = (board, opts = {}) => {
     return { score, min: score, max: score, solved: true, nodes: 0, elapsedTime: ((performance.now() - start) / 1000).toFixed(3) }
   }
 
-  let min = board.hasOpenLine(false) ? 0 - ((AREA - board.cntMoves) >> 1) : 0
+  let min = Math.max(settings.provenMin, board.hasOpenLine(false) ? 0 - ((AREA - board.cntMoves) >> 1) : 0)
   let max = board.hasOpenLine() ? (AREA + 1 - board.cntMoves) >> 1 : 0
 
   while (min < max && min < settings.enough) {
@@ -619,12 +626,22 @@ export const findBestMove = (board, opts = {}) => {
   if (n < 0) return { bestMove: playable[0], score: lossScore(board.cntMoves), solved: true, nodes: 0, elapsedTime: seconds() }
   const order = Array.from({ length: n }, (_, i) => cols[i])
 
+  // Steht die Stellung im Buch, ist ihr Score schon bekannt. Kein Zug kann mehr erreichen,
+  // gesucht ist nur noch der erste, der ihn erreicht.
+  const target = bookScore(board)
+
   // Schranken je Zug aus Sicht des Ziehenden; ein nicht mehr untersuchter Zug bleibt offen.
-  const candidates = order.map((col) => ({ col, min: -Infinity, max: Infinity }))
+  const candidates = order.map((col) => ({ col, min: -Infinity, max: target ?? Infinity }))
   let nodes = 0
-  let bestMin = -Infinity
+  let bestMin = target === undefined ? -Infinity : target - 1
 
   for (const candidate of candidates) {
+    if (bestMin === target) break
+    // Scheiden alle anderen aus, muss dieser Zug den Buchwert erreichen - ganz ohne Suche.
+    if (target !== undefined && candidates.every((c) => c === candidate || c.max < target)) {
+      candidate.min = target
+      break
+    }
     // Restbudget statt vollem Budget je Zug, sonst dauert die Wurzel ein Vielfaches davon.
     const left = deadline - Date.now()
     if (left <= 0) break
@@ -633,7 +650,7 @@ export const findBestMove = (board, opts = {}) => {
     const bHi = outHi
     board.doMoveBit(bLo, bHi)
     // Nur ein besserer Zug zaehlt noch: Erreicht der Gegner -bestMin, ist dieser hier erledigt.
-    const r = solve(board, { ...opts, maxThinkingTime: left, enough: -bestMin })
+    const r = solve(board, { ...opts, maxThinkingTime: left, enough: 0 - bestMin, provenMin: 0 - candidate.max })
     board.undoMoveBit(bLo, bHi)
     nodes += r.nodes
     candidate.min = 0 - r.max // 0 - x statt -x, damit Remis +0 bleibt
@@ -641,7 +658,9 @@ export const findBestMove = (board, opts = {}) => {
     bestMin = Math.max(bestMin, candidate.min)
   }
 
-  const chosen = chooseMove(candidates)
+  // Mit Buchwert ist es der erste Zug, der ihn noch erreichen kann: der gefundene oder, wenn die
+  // Zeit nicht reichte, der naechste offene.
+  const chosen = target === undefined ? chooseMove(candidates) : candidates.find((c) => c.max === target)
   const best = chosen.col
   // Bewiesen ist die Wahl, wenn kein Zug - auch der gewaehlte selbst - mehr erreichen kann.
   const solved = candidates.every((c) => c.max <= chosen.min)

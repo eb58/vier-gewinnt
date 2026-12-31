@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { Board, canonicalKeyOf, solve, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
+import { Board, canonicalKeyOf, findBestMove, solve, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
 import { deserializeBook, lookupBook } from '../engines/cf-book.js'
 
 const bookPath = path.join(process.cwd(), 'data', 'book-8.bin')
@@ -66,4 +66,52 @@ describe.skipIf(!hasBook)('EROEFFNUNGSBUCH', () => {
     expect(mit.nodes).toBeLessThan(ohne.nodes)
     console.log(`  ${fen}: ohne Buch ${ohne.nodes.toLocaleString('de-DE')} Knoten / ${ohne.elapsedTime}s, mit Buch ${mit.nodes.toLocaleString('de-DE')} / ${mit.elapsedTime}s`)
   }, 300000)
+  describe('Zugwahl bei genau acht Steinen', () => {
+    afterEach(() => setBook(null))
+
+    // Spalte (ab 0) und Score stammen aus dem exakten Loesen jedes einzelnen Zugs.
+    test.each([
+      ['21355536', 4, 13], // zweiter Zug der Suchordnung
+      ['33543136', 3, 7], // erster Zug, ein zweiter ist gleich gut
+      ['55542516', 1, 0], // Remis, drei Zuege scheiden vorher aus
+      ['54131311', 2, -2], // jeder Zug verliert, gesucht ist der laengste Widerstand
+      ['51141174', 4, -6]
+    ])('%s: findet den Zug, der den Buchwert erreicht', (fen, bestMove, score) => {
+      setBook(book)
+      resetTranspositionTables()
+      expect(findBestMove(new Board(fen))).toMatchObject({ bestMove, score, solved: true })
+    })
+
+    test.each([['62231566', 3, 0], ['35216565', 4, -3]])('%s: ein einziger sicherer Zug braucht keine Suche', (fen, bestMove, score) => {
+      setBook(book)
+      expect(findBestMove(new Board(fen))).toMatchObject({ bestMove, score, solved: true, candidates: 1, nodes: 0 })
+    })
+
+    test('spielt bei Zeitablauf keinen Zug, der den Buchwert schon verfehlt hat', () => {
+      setBook(book)
+      resetTranspositionTables()
+      // Spalte 4 kommt zuerst und scheidet aus (-5 statt -2). Genau dann laeuft die Zeit ab.
+      let now = 0
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+      try {
+        const r = findBestMove(new Board('54131311'), { maxThinkingTime: 1000, onBound: () => { now = 1000 } })
+        expect(r).toMatchObject({ bestMove: 2, solved: false })
+        expect(r.score).toBeUndefined()
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    test('ohne Buch kommt derselbe Score heraus, aber mit mehr Knoten', () => {
+      const run = (b) => {
+        setBook(b)
+        resetTranspositionTables()
+        return findBestMove(new Board('33543136'))
+      }
+      const mit = run(book)
+      const ohne = run(null)
+      expect(ohne).toMatchObject({ bestMove: mit.bestMove, score: mit.score, solved: true })
+      expect(mit.nodes).toBeLessThan(ohne.nodes)
+    })
+  })
 })
