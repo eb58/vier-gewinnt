@@ -85,6 +85,35 @@ enthält jede Stellung mit Soll- und Istwert. Bei einem Timeout bleibt der Istwe
 leer. Abweichungen und Timeouts führen zum Exitcode 1. Jeder Worker nutzt pro
 Testdatei einen eigenen Cache, daher können Knotenzahlen zwischen Läufen variieren.
 
+### Vergleich mit dem Solver von Pascal Pons
+
+Die sechs Testdateien stammen aus dem Tutorial von Pascal Pons, dessen C++-Solver
+das Vorbild für diese Engine ist. Die Tabelle stellt seine
+[veröffentlichten Werte](http://blog.gamesolver.org/solving-connect-four/12-lower-bound-transposition-table/)
+(Teil 12, „strong solver“) den eigenen gegenüber: jeweils ohne Eröffnungsbuch,
+mit exaktem Score und im Mittel je Stellung.
+
+| Testdatei | Zeit Pons (C++) | Zeit hier (JavaScript) | Knoten Pons | Knoten hier |
+| --- | ---: | ---: | ---: | ---: |
+| `Test_L3_R1` (Endspiel, leicht) | 0,005 ms | 0,044 ms | 51 | 40 |
+| `Test_L2_R1` (Mittelspiel, leicht) | 0,037 ms | 0,124 ms | 450 | 404 |
+| `Test_L1_R1` (Eröffnung, leicht) | 0,25 ms | 0,47 ms | 3.298 | 2.644 |
+| `Test_L2_R2` (Mittelspiel, mittel) | 3,2 ms | 5,3 ms | 39.900 | 33.845 |
+| `Test_L1_R2` (Eröffnung, mittel) | 97 ms | 144 ms¹ | 1,20 Mio. | 1,00 Mio.¹ |
+| `Test_L1_R3` (Eröffnung, schwer) | 5,5 s | 6,3 s² | 65,9 Mio. | 36,1 Mio.² |
+
+¹ Stichprobe von 125 Stellungen. ² Stichprobe von 40 Stellungen; die Zeiten streuen
+hier stark, der Wert ist nur ein grober Anhaltspunkt.
+
+Die Zeiten sind nicht direkt vergleichbar, weil sie von verschiedenen Rechnern
+stammen: Die eigenen wurden im Dezember 2026 mit Node.js 24 auf einem AMD Ryzen 7
+9700X gemessen, der Rechner von Pons ist nicht bekannt. Auf gleicher Hardware dürfte
+der Abstand größer sein. Unabhängig vom Rechner ist die Knotenzahl. Sie ist hier
+kleiner, weil die Suche zusätzlich Spiegelbilder, blockierte Viererlinien und eine
+Paarstrategie nutzt. Pro Sekunde schafft der C++-Solver mit 12 bis 13 Mio. Knoten
+etwa doppelt so viele: Er rechnet direkt mit 64 Bit, JavaScript mit zwei
+32-Bit-Hälften.
+
 ## Stellung analysieren
 
 Eine Stellung lässt sich auch direkt in der Konsole untersuchen. Die Argumente
