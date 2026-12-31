@@ -511,9 +511,11 @@ export const createMoveGenerator = () => {
   }
 }
 
-// Binaere Suche ueber den Score, jeder Schritt eine Suche mit leerem Fenster.
+// Binaere Suche ueber den Score, jeder Schritt eine Suche mit leerem Fenster. Mit `enough`
+// endet sie, sobald ein Score von mindestens `enough` bewiesen ist - auch ohne exakten Wert,
+// dann bleibt solved false und nur die Schranken gelten.
 export const solve = (board, opts = {}) => {
-  const settings = { maxThinkingTime: 60000, ttBits: 22, ...opts }
+  const settings = { maxThinkingTime: 60000, ttBits: 22, enough: Infinity, ...opts }
   const start = performance.now()
   const info = { nodes: 0, stopAt: Date.now() + settings.maxThinkingTime }
   const timeOut = () => Date.now() >= info.stopAt
@@ -527,20 +529,18 @@ export const solve = (board, opts = {}) => {
     return { score, min: score, max: score, solved: true, nodes: 0, elapsedTime: ((performance.now() - start) / 1000).toFixed(3) }
   }
 
-  let min = board.hasOpenLine(false) ? -((AREA - board.cntMoves) >> 1) : 0
+  let min = board.hasOpenLine(false) ? 0 - ((AREA - board.cntMoves) >> 1) : 0
   let max = board.hasOpenLine() ? (AREA + 1 - board.cntMoves) >> 1 : 0
-  let aborted = false
 
-  while (min < max) {
+  while (min < max && min < settings.enough) {
     let med = min + ((max - min) >> 1)
     if (med <= 0 && (min >> 1) < med) med = min >> 1
     else if (med >= 0 && (max >> 1) > med) med = max >> 1
+    // Zuerst genau diese Grenze pruefen. Danach ist entweder min >= enough oder max < enough.
+    if (settings.enough <= max) med = settings.enough - 1
 
     const r = solver.negamax(med, med + 1)
-    if (r === SEARCH_ABORTED) {
-      aborted = true
-      break
-    }
+    if (r === SEARCH_ABORTED) break
     // Negamax kann beim Vorzeichenwechsel -0 liefern. Remis ist immer +0.
     const bound = r === 0 ? 0 : r
     if (bound <= med) max = bound
@@ -548,18 +548,19 @@ export const solve = (board, opts = {}) => {
     settings.onBound?.({ min, max, nodes: info.nodes, elapsedTime: (performance.now() - start) / 1000 })
   }
 
+  const solved = min === max
   return {
-    score: aborted ? undefined : min,
+    score: solved ? min : undefined,
     min,
     max,
-    solved: !aborted,
+    solved,
     nodes: info.nodes,
     elapsedTime: ((performance.now() - start) / 1000).toFixed(3)
   }
 }
 
 // Waehlt aus den bewiesenen Schranken { col, min, max } je Zug, Reihenfolge wie in der Suche.
-// Sind alle Zuege aufgeloest (min === max), ist das schlicht der beste. Reicht die Zeit nicht,
+// Ist ein Zug aufgeloest (min === max) und kein anderer besser, ist es dieser. Reicht die Zeit nicht,
 // zaehlt zuerst ein sicheres Remis oder besser. Sonst ist ein offener Zug einem bewiesenen
 // Verlust vorzuziehen: erst einer, der noch gewinnen kann, dann einer, der noch Remis haelt.
 export const chooseMove = (candidates) => {
@@ -589,29 +590,29 @@ export const findBestMove = (board, opts = {}) => {
   // Schranken je Zug aus Sicht des Ziehenden; ein nicht mehr untersuchter Zug bleibt offen.
   const candidates = order.map((col) => ({ col, min: -Infinity, max: Infinity }))
   let nodes = 0
-  let solved = true
+  let bestMin = -Infinity
 
   for (const candidate of candidates) {
     // Restbudget statt vollem Budget je Zug, sonst dauert die Wurzel ein Vielfaches davon.
     const left = deadline - Date.now()
-    if (left <= 0) {
-      solved = false
-      break
-    }
+    if (left <= 0) break
     board.moveBit(candidate.col)
     const bLo = outLo
     const bHi = outHi
     board.doMoveBit(bLo, bHi)
-    const r = solve(board, { ...opts, maxThinkingTime: left })
+    // Nur ein besserer Zug zaehlt noch: Erreicht der Gegner -bestMin, ist dieser hier erledigt.
+    const r = solve(board, { ...opts, maxThinkingTime: left, enough: -bestMin })
     board.undoMoveBit(bLo, bHi)
     nodes += r.nodes
-    if (!r.solved) solved = false
     candidate.min = 0 - r.max // 0 - x statt -x, damit Remis +0 bleibt
     candidate.max = 0 - r.min
+    bestMin = Math.max(bestMin, candidate.min)
   }
 
   const chosen = chooseMove(candidates)
   const best = chosen.col
+  // Bewiesen ist die Wahl, wenn kein Zug - auch der gewaehlte selbst - mehr erreichen kann.
+  const solved = candidates.every((c) => c.max <= chosen.min)
 
   // Absichtlicher Fehler fuer die schwaecheren Stufen. Ein Solver kann nicht schlechter
   // spielen, nur weniger wissen - und mit Buch weiss er in der Eroeffnung alles. Ohne
