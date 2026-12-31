@@ -72,6 +72,19 @@ npm run test:ui:headed
 Commit führt er `npm run test:all` aus und bricht den Commit ab, falls ein Unit-
 oder UI-Test fehlschlägt.
 
+### Vollständiger Solver-Benchmark
+
+`npm run benchmark` prüft die exakten Scores aller 6.000 Stellungen aus den
+sechs Testdateien mit `data/book-8.bin`. Der separate Lauf verwendet standardmäßig
+120 Sekunden pro Stellung und bis zu acht parallele Worker. Für einen kurzen
+Durchlauf mit einer Sekunde und acht Workern eignet sich `npm run benchmark -- 1000 8`.
+
+Die Tabelle zeigt Treffer, Abweichungen, Zeitüberschreitungen, mittlere Rechenzeit
+und gesamte Knotenzahl je Datei. Die CSV-Datei `test-results/benchmark.csv`
+enthält jede Stellung mit Soll- und Istwert. Bei einem Timeout bleibt der Istwert
+leer. Abweichungen und Timeouts führen zum Exitcode 1. Jeder Worker nutzt pro
+Testdatei einen eigenen Cache, daher können Knotenzahlen zwischen Läufen variieren.
+
 ## Stellung analysieren
 
 Eine Stellung lässt sich auch direkt in der Konsole untersuchen. Die Argumente

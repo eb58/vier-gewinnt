@@ -32,6 +32,10 @@ const BOTTOM_LO = range(COLS).reduce((m, c) => m | bitLo(c, 0), 0)
 const BOTTOM_HI = range(COLS).reduce((m, c) => m | bitHi(c, 0), 0)
 const BOARD_LO = range(COLS).reduce((m, c) => range(ROWS).reduce((n, r) => n | bitLo(c, r), m), 0)
 const BOARD_HI = range(COLS).reduce((m, c) => range(ROWS).reduce((n, r) => n | bitHi(c, r), m), 0)
+// Untere Felder der Paare 1/2, 3/4 und 5/6 in jeder Spalte.
+const lowerMask = bit => range(COLS).reduce((m, c) => m | bit(c, 0) | bit(c, 2) | bit(c, 4), 0)
+const LOWER_LO = lowerMask(bitLo)
+const LOWER_HI = lowerMask(bitHi)
 const COLUMN_LO = Int32Array.from(range(COLS), (c) => range(ROWS).reduce((m, r) => m | bitLo(c, r), 0))
 const COLUMN_HI = Int32Array.from(range(COLS), (c) => range(ROWS).reduce((m, r) => m | bitHi(c, r), 0))
 const TOP_LO = Int32Array.from(range(COLS), (c) => bitLo(c, ROWS - 1))
@@ -109,7 +113,40 @@ const computeWinning = (pLo, pHi, mLo, mHi) => {
   outHi = rHi & BOARD_HI & ~mHi
 }
 
+// Alle Felder ausser den gegnerischen Steinen sind potenziell nutzbar.
+// Zwei Paare im Abstand 2*k bilden eine Viererlinie, auch ueber Bit 31 hinweg.
+const four = (lo, hi, k) => {
+  const pairsLo = lo & shrLo(lo, hi, k)
+  const pairsHi = hi & (hi >>> k)
+  return ((pairsLo & shrLo(pairsLo, pairsHi, 2 * k)) | (pairsHi & (pairsHi >>> (2 * k)))) !== 0
+}
+
+const hasOpenLine = (blockedLo, blockedHi) => {
+  const lo = BOARD_LO & ~blockedLo
+  const hi = BOARD_HI & ~blockedHi
+  return four(lo, hi, 1) || four(lo, hi, H1) || four(lo, hi, ROWS) || four(lo, hi, ROWS + 2)
+}
+
 export class Board {
+  // Von oben paaren: Auf ein unteres Feld antwortet der Verteidiger direkt
+  // darueber. Uebrige Einzelfelder sind sofort spielbar und werden untereinander
+  // gepaart. Bei ungerader Restzahl nimmt der Verteidiger zuerst ein Einzelfeld.
+  // Selbst wenn der Angreifer ALLE Einzelfelder erhaelt, darf er keine Vier
+  // bilden koennen. Das beweist nur, dass der Verteidiger nicht verlieren muss.
+  canDefendByPairing() {
+    const lowerLo = LOWER_LO & ~this.maskLo
+    const lowerHi = LOWER_HI & ~this.maskHi
+    const defenderLo = this.cntMoves & 1 ? this.curLo : this.maskLo ^ this.curLo
+    const defenderHi = this.cntMoves & 1 ? this.curHi : this.maskHi ^ this.curHi
+    return !hasOpenLine(defenderLo | (lowerLo << 1), defenderHi | shlHi(lowerLo, lowerHi, 1))
+  }
+
+  hasOpenLine(forCurrentPlayer = true) {
+    return forCurrentPlayer
+      ? hasOpenLine(this.maskLo ^ this.curLo, this.maskHi ^ this.curHi)
+      : hasOpenLine(this.curLo, this.curHi)
+  }
+
   constructor(FEN = '') {
     this.init()
     this.FEN = FEN.trim().replaceAll(' ', '')
@@ -387,6 +424,17 @@ class Solver {
       if (booked !== undefined) return booked
     }
 
+    // Im Nullfenster reicht eine Schranke. Erst im Endspiel lohnt sich
+    // die Pruefung pro Knoten. Ohne offene Linie ist ein Sieg ausgeschlossen.
+    if (stones >= 32 && stones < AREA - 2) {
+      if (alpha >= 0 && !board.hasOpenLine()) return 0
+      if (beta <= 0 && !board.hasOpenLine(false)) return 0
+    }
+
+    // Bei ungerader Restzahl verteidigt der Spieler am Zug (Score >= 0),
+    // sonst der Gegner (Score <= 0). Nur im passenden Nullfenster abbrechen.
+    if ((stones & 1 ? beta <= 0 : alpha >= 0) && board.canDefendByPairing()) return 0
+
     const n = this.generate(ply)
     if (n < 0) return lossScore(stones)
     if (stones >= AREA - 2) return 0
@@ -477,8 +525,8 @@ export const solve = (board, opts = {}) => {
     return { score, min: score, max: score, solved: true, nodes: 0, elapsedTime: ((performance.now() - start) / 1000).toFixed(3) }
   }
 
-  let min = -((AREA - board.cntMoves) >> 1)
-  let max = (AREA + 1 - board.cntMoves) >> 1
+  let min = board.hasOpenLine(false) ? -((AREA - board.cntMoves) >> 1) : 0
+  let max = board.hasOpenLine() ? (AREA + 1 - board.cntMoves) >> 1 : 0
   let aborted = false
 
   while (min < max) {
@@ -491,8 +539,10 @@ export const solve = (board, opts = {}) => {
       aborted = true
       break
     }
-    if (r <= med) max = r
-    else min = r
+    // Negamax kann beim Vorzeichenwechsel -0 liefern. Remis ist immer +0.
+    const bound = r === 0 ? 0 : r
+    if (bound <= med) max = bound
+    else min = bound
     settings.onBound?.({ min, max, nodes: info.nodes, elapsedTime: (performance.now() - start) / 1000 })
   }
 

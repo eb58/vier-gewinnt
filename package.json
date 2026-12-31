@@ -10,7 +10,8 @@
     "test:ui": "playwright test",
     "test:ui:headed": "playwright test --headed",
     "test:all": "npm test && npm run test:ui",
-    "prepare": "husky"
+    "prepare": "husky",
+    "benchmark": "node tools/benchmark.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",

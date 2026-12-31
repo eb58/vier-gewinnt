@@ -13,6 +13,46 @@ const snapshot = (board) => ({
 const seeded = (value) => () => (value = (1664525 * value + 1013904223) >>> 0) / 4294967296
 
 describe('SOLVER-BOARD', () => {
+  test('erkennt jede der 69 Viererlinien einzeln und ihre Blockade', () => {
+    let lines = 0
+    for (const [dc, dr] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+      for (const c of range(COLS)) for (const r of range(ROWS)) {
+        if (c + 3 * dc >= COLS || r + 3 * dr < 0 || r + 3 * dr >= ROWS) continue
+        // Synthetisches Bitboard: Nur die vier Testfelder bleiben frei.
+        const board = new Board()
+        board.maskLo = board.maskHi = -1
+        for (const i of range(4)) {
+          const bit = (c + i * dc) * (ROWS + 1) + r + i * dr
+          if (bit < 32) board.maskLo &= ~(1 << bit)
+          else board.maskHi &= ~(1 << (bit - 32))
+        }
+        expect(board.hasOpenLine()).toBe(true)
+        const first = c * (ROWS + 1) + r
+        if (first < 32) board.maskLo |= 1 << first
+        else board.maskHi |= 1 << (first - 32)
+        expect(board.hasOpenLine()).toBe(false)
+        lines++
+      }
+    }
+    expect(lines).toBe(69)
+  })
+
+  test('beidseitige Blockade ergibt Remis ohne Suche bei drei freien Feldern', () => {
+    const board = new Board('246254655267722574364533641533611241173')
+    expect(board.cntMoves).toBe(39)
+    expect(solve(board)).toMatchObject({ solved: true, score: 0, nodes: 0 })
+  })
+
+  test.each([
+    ['4744236462134233111155374771566655522', false, -1],
+    ['7574351513437646536627543374245122671', true, 1]
+  ])('einseitige Blockade laesst einen Sieg zu: %s', (moves, current, score) => {
+    const board = new Board(moves)
+    expect(board.hasOpenLine()).toBe(current)
+    expect(board.hasOpenLine(false)).toBe(!current)
+    expect(solve(board)).toMatchObject({ solved: true, score })
+  })
+
   test('stellt nach doMove/undoMove jedes Feld wieder her', () => {
     const board = new Board()
     const before = snapshot(board)
@@ -63,6 +103,25 @@ const bruteForce = (board) => {
 }
 
 describe('SOLVER gegen Brute Force', () => {
+  test.each([
+    ['211376455663355325112113664364524722', 0], // nur vertikale Paare
+    ['6763525635134453444361412671365712', -1], // vier Einzelfelder
+    ['7172212567451542223676134464437761515', 0], // drei Einzelfelder
+    ['5775265212657176476365522624313714333', 2] // ein Einzelfeld
+  ])('Paarstrategie sichert mindestens Remis fuer den Verteidiger: %s', (moves, expected) => {
+    const board = new Board(moves)
+    expect(board.hasOpenLine()).toBe(true)
+    expect(board.hasOpenLine(false)).toBe(true)
+    expect(board.canDefendByPairing()).toBe(true)
+    expect(bruteForce(board) + 0).toBe(expected)
+    expect(solve(board)).toMatchObject({ solved: true, score: expected })
+  })
+
+  test('eine erreichbare Viererlinie verhindert den Paarbeweis', () => {
+    expect(new Board().canDefendByPairing()).toBe(false)
+    expect(new Board('112233').canDefendByPairing()).toBe(false)
+  })
+
   test('trifft den exakten Score auf zufaelligen Endspielstellungen', () => {
     setBook(null) // die Referenz kennt kein Buch
     const random = seeded(0xc0ffee)
