@@ -63,7 +63,6 @@ const mirror49 = (lo, hi) => {
     const b = c * H1
     // shrLo taugt nur fuer Weiten unter 32 - JS rechnet Schiebeweiten modulo 32.
     const v = (b === 0 ? lo : b < 32 ? shrLo(lo, hi, b) : hi >>> (b - 32)) & 0x7f
-    if (v === 0) continue
     const t = (COLS - 1 - c) * H1
     if (t >= 32) rHi |= v << (t - 32)
     else {
@@ -255,12 +254,9 @@ export class Board {
     this.key()
     const kLo = outLo
     const kHi = outHi
-    mirror49(this.curLo, this.curHi)
-    const curLo = outLo
-    const curHi = outHi
-    mirror49(this.maskLo, this.maskHi)
-    add49(curLo, curHi, outLo, outHi)
-    add49(outLo, outHi, BOTTOM_LO, BOTTOM_HI)
+    // Pro Spalte gilt current + mask + 1 <= 63 + 63 + 1 = 127.
+    // Ohne Uebertrag in die Nachbarspalte reicht es, den fertigen Schluessel zu spiegeln.
+    mirror49(kLo, kHi)
     const hi = outHi >>> 0
     const khi = kHi >>> 0
     if (hi < khi || (hi === khi && (outLo >>> 0) < (kLo >>> 0))) return true
@@ -290,12 +286,16 @@ const TT_SCORE_BIAS = 32
 class TranspositionTable {
   constructor(bits) {
     this.mask = (1 << bits) - 1
+    this.shift = 32 - bits
     this.words = new Uint32Array((this.mask + 1) * 2)
   }
 
-  // Index aus beiden Woertern gemischt, verifiziert wird aber gegen den vollen 49-Bit-
-  // Schluessel - Falsch-Treffer sind damit ausgeschlossen, nicht nur unwahrscheinlich.
-  index = (kLo, kHi) => ((Math.imul(kLo, 0x9e3779b1) ^ Math.imul(kHi, 0x85ebca77)) & this.mask) << 1
+  // Die oberen Produktbits beziehen auch die hohen Bits von kLo ein, die beim
+  // direkten Maskieren verloren gingen. Treffer weiterhin mit allen 49 Bit pruefen.
+  index = (kLo, kHi) => {
+    const lo = Math.imul(kLo, 0x9e3779b1) >>> this.shift
+    return ((lo ^ Math.imul(kHi, 0x85ebca77)) & this.mask) << 1
+  }
 
   store(kLo, kHi, score, flag, bestMove) {
     const i = this.index(kLo, kHi)

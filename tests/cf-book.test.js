@@ -7,6 +7,23 @@ import { deserializeBook, lookupBook } from '../engines/cf-book.js'
 const bookPath = path.join(process.cwd(), 'data', 'book-8.bin')
 const hasBook = fs.existsSync(bookPath)
 
+test('kanonischer Schluessel stimmt auch an der 32-Bit-Grenze mit dem gespiegelten Brett ueberein', () => {
+  const left = new Board()
+  const right = new Board()
+  // Der Summand bottom ist symmetrisch. Fuer die Wahl der kleineren
+  // Orientierung genuegt daher current + mask, als exakte 49-Bit-Zahl.
+  const value = b => (b.curHi + b.maskHi) * 2 ** 32 + (b.curLo >>> 0) + (b.maskLo >>> 0)
+  for (const move of '246254655267722574364533641533611241173') {
+    left.doMove(Number(move) - 1)
+    right.doMove(7 - Number(move))
+    const a = canonicalKeyOf(left)
+    const b = canonicalKeyOf(right)
+    expect([a.lo, a.hi]).toEqual([b.lo, b.hi])
+    expect(a.mirrored).toBe(value(left) > value(right))
+    expect(b.mirrored).toBe(value(right) > value(left))
+  }
+})
+
 // Ohne gebautes Buch wird uebersprungen, damit die Suite auch vor dem ersten Lauf gruen ist.
 describe.skipIf(!hasBook)('EROEFFNUNGSBUCH', () => {
   const book = hasBook ? deserializeBook(fs.readFileSync(bookPath)) : null
@@ -18,15 +35,15 @@ describe.skipIf(!hasBook)('EROEFFNUNGSBUCH', () => {
     expect(book.count * 2).toBeLessThanOrEqual(book.mask + 1)
   })
 
-  test('Eintraege gelten fuer die kanonische Stellung, nicht die gespiegelte', () => {
-    // Eine Stellung und ihr Spiegelbild muessen denselben Eintrag treffen.
-    const links = new Board('1122334')
-    const rechts = new Board('7766554')
+  test('Stellung und Spiegelbild treffen denselben Eintrag im Acht-Stein-Buch', () => {
+    const links = new Board('13234664')
+    const rechts = new Board('75654224')
     const a = canonicalKeyOf(links)
     const b = canonicalKeyOf(rechts)
     expect(a.lo).toBe(b.lo)
     expect(a.hi).toBe(b.hi)
-    expect(lookupBook(book, a.lo, a.hi)).toBe(lookupBook(book, b.lo, b.hi))
+    expect(lookupBook(book, a.lo, a.hi)).toBe(-3)
+    expect(lookupBook(book, b.lo, b.hi)).toBe(-3)
   })
 
   // Der eigentliche Test: das Buch darf das Ergebnis nicht veraendern, nur beschleunigen.
