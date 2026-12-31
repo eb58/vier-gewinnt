@@ -12,7 +12,6 @@ const H1 = ROWS + 1
 const HI_MASK = 0x1ffff // 17 Bit
 const AREA = COLS * ROWS
 
-const shlLo = (lo, k) => lo << k
 const shlHi = (lo, hi, k) => ((hi << k) | (lo >>> (32 - k))) & HI_MASK
 const shrLo = (lo, hi, k) => (lo >>> k) | (hi << (32 - k))
 const shrHi = (hi, k) => hi >>> k
@@ -74,40 +73,39 @@ const mirror49 = (lo, hi) => {
   outHi = rHi
 }
 
+// Felder, die im Abstand `k` drei Steine zur Viererreihe machen, je Wort getrennt. Ueberzaehlige
+// Bits schneidet computeWinning am Ende ab. Bewusst ohne Schleife ueber die Abstaende und ohne
+// shlHi & Co.: V8 setzt je Funktion nur begrenzt viel Code ein, verschachtelte Aufrufe kosten
+// hier messbar Tempo.
+const linesLo = (lo, hi, k) => {
+  const up = lo << k
+  const dn = (lo >>> k) | (hi << (32 - k))
+  const up2 = lo << (2 * k)
+  const dn2 = (lo >>> (2 * k)) | (hi << (32 - 2 * k))
+  const up3 = lo << (3 * k)
+  const dn3 = (lo >>> (3 * k)) | (hi << (32 - 3 * k))
+  return (up & up2 & (up3 | dn)) | (dn & dn2 & (up | dn3))
+}
+
+const linesHi = (lo, hi, k) => {
+  const up = (hi << k) | (lo >>> (32 - k))
+  const dn = hi >>> k
+  const up2 = (hi << (2 * k)) | (lo >>> (32 - 2 * k))
+  const dn2 = hi >>> (2 * k)
+  const up3 = (hi << (3 * k)) | (lo >>> (32 - 3 * k))
+  const dn3 = hi >>> (3 * k)
+  return (up & up2 & (up3 | dn)) | (dn & dn2 & (up | dn3))
+}
+
 // Alle Felder, auf denen `p` mit einem weiteren Stein vier in einer Reihe haette - auch
 // solche, die noch nicht spielbar sind. Das ist der Kern: eine Berechnung statt sieben
 // Spaltenpruefungen, und sie liefert die ganze Drohungsmenge statt nur der ersten.
 const computeWinning = (pLo, pHi, mLo, mHi) => {
-  let rLo = shlLo(pLo, 1) & shlLo(pLo, 2) & shlLo(pLo, 3)
-  let rHi = shlHi(pLo, pHi, 1) & shlHi(pLo, pHi, 2) & shlHi(pLo, pHi, 3)
-
-  for (const k of [H1, ROWS, ROWS + 2]) { // horizontal, Diagonale \, Diagonale /
-    const k2 = k * 2
-    const k3 = k * 3
-    const upLo = shlLo(pLo, k)
-    const upHi = shlHi(pLo, pHi, k)
-    const up2Lo = shlLo(pLo, k2)
-    const up2Hi = shlHi(pLo, pHi, k2)
-    const up3Lo = shlLo(pLo, k3)
-    const up3Hi = shlHi(pLo, pHi, k3)
-    const dnLo = shrLo(pLo, pHi, k)
-    const dnHi = shrHi(pHi, k)
-    const dn2Lo = shrLo(pLo, pHi, k2)
-    const dn2Hi = shrHi(pHi, k2)
-    const dn3Lo = shrLo(pLo, pHi, k3)
-    const dn3Hi = shrHi(pHi, k3)
-
-    let pairLo = upLo & up2Lo
-    let pairHi = upHi & up2Hi
-    rLo |= (pairLo & up3Lo) | (pairLo & dnLo)
-    rHi |= (pairHi & up3Hi) | (pairHi & dnHi)
-
-    pairLo = dnLo & dn2Lo
-    pairHi = dnHi & dn2Hi
-    rLo |= (pairLo & upLo) | (pairLo & dn3Lo)
-    rHi |= (pairHi & upHi) | (pairHi & dn3Hi)
-  }
-
+  // vertikal, horizontal, Diagonale \, Diagonale /
+  const rLo = ((pLo << 1) & (pLo << 2) & (pLo << 3)) |
+    linesLo(pLo, pHi, H1) | linesLo(pLo, pHi, ROWS) | linesLo(pLo, pHi, ROWS + 2)
+  const rHi = (((pHi << 1) | (pLo >>> 31)) & ((pHi << 2) | (pLo >>> 30)) & ((pHi << 3) | (pLo >>> 29))) |
+    linesHi(pLo, pHi, H1) | linesHi(pLo, pHi, ROWS) | linesHi(pLo, pHi, ROWS + 2)
   outLo = rLo & BOARD_LO & ~mLo
   outHi = rHi & BOARD_HI & ~mHi
 }
@@ -340,6 +338,15 @@ const SEARCH_ABORTED = Symbol('solver-aborted')
 const TIME_CHECK_MASK = 1023
 const CENTER_ORDER = [3, 2, 4, 1, 5, 0, 6]
 
+// Ab so vielen Steinen wird das Spiegelbild nicht mehr gesucht: Es kommt dann kaum noch vor
+// und kostet mehr, als die gemeinsamen Eintraege sparen. Die Grenze haengt nur von der Steinzahl
+// ab, dieselbe Stellung hat also immer denselben Schluessel.
+const MIRROR_STONES = 18
+
+// Ausgabe von safeMoves, wie outLo/outHi modulweit, damit nichts alloziert wird.
+let safeLo = 0
+let safeHi = 0
+
 class Solver {
   constructor(board, info, tt, timeOut) {
     this.board = board
@@ -353,9 +360,12 @@ class Solver {
     this.scores = Array.from({ length: AREA + 1 }, () => new Int32Array(COLS))
   }
 
-  // Sammelt die Zuege, die nicht sofort verlieren, und ordnet sie nach der Anzahl der
-  // Drohungen, die sie erzeugen. Beides faellt aus derselben Bitrechnung ab.
-  generate = (ply) => {
+  // Zuege, die nicht sofort verlieren, geordnet. -1, wenn es keinen gibt. Die Suche ruft beide
+  // Haelften getrennt auf: Trifft die Transpositionstabelle, wird das teure Ordnen gespart.
+  generate = (ply) => (this.safeMoves() ? this.orderMoves(ply, safeLo, safeHi) : -1)
+
+  // Sammelt in safeLo/safeHi die Zuege, die nicht sofort verlieren. false, wenn es keinen gibt.
+  safeMoves = () => {
     const board = this.board
     // Gegnerposition = alle Steine ohne die eigenen
     const oppLo = board.curLo ^ board.maskLo
@@ -373,7 +383,7 @@ class Solver {
     const forcedHi = possHi & oppWinHi
     if ((forcedLo | forcedHi) !== 0) {
       // Mehr als eine Drohung laesst sich nicht blocken.
-      if (popcount(forcedLo) + popcount(forcedHi) > 1) return -1
+      if (popcount(forcedLo) + popcount(forcedHi) > 1) return false
       possLo = forcedLo
       possHi = forcedHi
     }
@@ -381,8 +391,14 @@ class Solver {
     // Zuege streichen, die dem Gegner direkt darueber den Sieg schenken.
     possLo &= ~shrLo(oppWinLo, oppWinHi, 1)
     possHi &= ~shrHi(oppWinHi, 1)
-    if ((possLo | possHi) === 0) return -1
+    safeLo = possLo
+    safeHi = possHi
+    return (possLo | possHi) !== 0
+  }
 
+  // Ordnet die Zuege nach der Anzahl der Drohungen, die sie erzeugen, und liefert ihre Zahl.
+  orderMoves = (ply, possLo, possHi) => {
+    const board = this.board
     const cols = this.cols[ply]
     const bitsLo = this.bitsLo[ply]
     const bitsHi = this.bitsHi[ply]
@@ -437,8 +453,9 @@ class Solver {
     // sonst der Gegner (Score <= 0). Nur im passenden Nullfenster abbrechen.
     if ((stones & 1 ? beta <= 0 : alpha >= 0) && board.canDefendByPairing()) return 0
 
-    const n = this.generate(ply)
-    if (n < 0) return lossScore(stones)
+    if (!this.safeMoves()) return lossScore(stones)
+    const movesLo = safeLo
+    const movesHi = safeHi
     if (stones >= AREA - 2) return 0
 
     const max = (AREA - 1 - stones) >> 1
@@ -452,12 +469,14 @@ class Solver {
       if (alpha >= beta) return alpha
     }
 
-    const mirrored = board.canonicalKey()
+    const mirrored = stones < MIRROR_STONES && board.canonicalKey()
+    if (stones >= MIRROR_STONES) board.key()
     const kLo = outLo
     const kHi = outHi
     const cached = this.tt.probe(kLo, kHi, alpha, beta)
     if (cached !== null) return cached
 
+    const n = this.orderMoves(ply, movesLo, movesHi)
     const originalAlpha = alpha
     const cols = this.cols[ply]
     const bitsLo = this.bitsLo[ply]

@@ -53,6 +53,46 @@ describe('SOLVER-BOARD', () => {
     expect(solve(board)).toMatchObject({ solved: true, score })
   })
 
+  test('isWinningMove stimmt mit dem Abzaehlen der Steine ueberein', () => {
+    // Unabhaengig vom Bitboard: gleiche Steine in beide Richtungen zaehlen.
+    const count = (board, col, row, dc, dr, player) => {
+      let n = 0
+      while (n < 3) {
+        const c = col + (n + 1) * dc
+        const r = row + (n + 1) * dr
+        if (c < 0 || c >= COLS || r < 0 || r >= ROWS || board.ownerAt(c, r) !== player) break
+        n++
+      }
+      return n
+    }
+    const directions = [[0, 1], [1, 0], [1, 1], [1, -1]]
+    const random = seeded(0xbeef)
+    const seen = new Set() // je Richtung, Spalte und Zeile des Gewinnsteins
+    const wrong = []
+    range(600).forEach(() => {
+      const board = new Board()
+      for (;;) {
+        const cols = range(COLS).filter((c) => board.canPlay(c))
+        if (!cols.length) return
+        const wins = cols.filter((col) => {
+          const row = board.heightOf(col)
+          const lines = directions.filter(([dc, dr]) => 1 + count(board, col, row, dc, dr, board.currentPlayer) + count(board, col, row, -dc, -dr, board.currentPlayer) >= 4)
+          lines.forEach((d) => seen.add(`${d}|${col}|${row}`))
+          if (board.isWinningMove(col) !== lines.length > 0) wrong.push(`${board}Spalte ${col + 1}`)
+          return lines.length > 0
+        })
+        // Gewinnzuege auslassen, damit auch volle Bretter geprueft werden.
+        const rest = cols.filter((c) => !wins.includes(c))
+        if (!rest.length) return
+        board.doMove(rest[Math.floor(random() * rest.length)])
+      }
+    })
+    expect(wrong.slice(0, 3)).toEqual([]) // drei Beispiele genuegen zur Fehlersuche
+    // Alle moeglichen Gewinnfelder kamen vor: vertikal Zeile 4 bis 6 (21), horizontal alle (42),
+    // je Diagonalrichtung die 30 Felder auf Diagonalen mit mindestens vier Feldern.
+    expect(seen.size).toBe(21 + 42 + 30 + 30)
+  })
+
   test('stellt nach doMove/undoMove jedes Feld wieder her', () => {
     const board = new Board()
     const before = snapshot(board)
@@ -189,6 +229,32 @@ describe('SOLVER: Abbruch und Tabelle', () => {
 
     expect(warm.score).toBe(kalt.score)
     expect(warm.nodes).toBeLessThan(kalt.nodes)
+  }, 60000)
+
+  test('Spiegelbilder haben denselben Score, auch wenn sie sich die Tabelle teilen', () => {
+    // Bis 17 Steine teilen sich Stellung und Spiegelbild einen Eintrag, danach nicht mehr.
+    setBook(null)
+    resetTranspositionTables()
+    const random = seeded(0xfade)
+    let geprueft = 0
+    for (const stones of [16, 17, 18, 19, 22]) for (const _ of range(6)) {
+      const board = new Board()
+      const mirror = new Board()
+      while (board.cntMoves < stones) {
+        const cols = range(COLS).filter((c) => board.canPlay(c) && !board.isWinningMove(c))
+        if (!cols.length) break
+        const col = cols[Math.floor(random() * cols.length)]
+        board.doMove(col)
+        mirror.doMove(COLS - 1 - col)
+      }
+      if (board.cntMoves < stones) continue
+      const a = solverFindBestMove(board, { maxThinkingTime: 20000 })
+      const b = solverFindBestMove(mirror, { maxThinkingTime: 20000 })
+      expect(a.solved && b.solved).toBe(true)
+      expect(b.score).toBe(a.score)
+      geprueft++
+    }
+    expect(geprueft).toBeGreaterThan(20)
   }, 60000)
 
   test('erzwingt den Block gegen eine einzelne Drohung', () => {
