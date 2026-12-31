@@ -402,6 +402,19 @@ class Solver {
     const cols = this.cols[ply]
     const bitsLo = this.bitsLo[ply]
     const bitsHi = this.bitsHi[ply]
+
+    // safeMoves garantiert mindestens ein Bit. Bei genau einem Zug entfallen
+    // Drohungsbewertung und Sortierung. Die beiden Woerter duerfen sich beim
+    // Zusammenfassen nicht ueberlagern, daher muss eines davon leer sein.
+    const bit = possLo | possHi
+    if ((possLo === 0 || possHi === 0) && (bit & (bit - 1)) === 0) {
+      const position = (possLo === 0 ? 63 : 31) - Math.clz32(bit)
+      cols[0] = Math.floor(position / H1)
+      bitsLo[0] = possLo
+      bitsHi[0] = possHi
+      return 1
+    }
+
     const scores = this.scores[ply]
     let n = 0
 

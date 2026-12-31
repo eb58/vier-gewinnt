@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { Board, COLS, ROWS, chooseMove, solve, findBestMove as solverFindBestMove, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
+import { Board, COLS, ROWS, chooseMove, createMoveGenerator, solve, findBestMove as solverFindBestMove, setBook, resetTranspositionTables } from '../engines/cf-solver.js'
 
 const range = (n) => [...Array(n).keys()]
 const snapshot = (board) => ({
@@ -13,6 +13,23 @@ const snapshot = (board) => ({
 const seeded = (value) => () => (value = (1664525 * value + 1013904223) >>> 0) / 4294967296
 
 describe('SOLVER-BOARD', () => {
+  test.each([
+    ['51525', 4, 1 << 31, 0], // letztes Bit im unteren Wort
+    ['551525', 4, 0, 1], // erstes Bit im oberen Wort
+    ['71727', 6, 0, 1 << 13]
+  ])('einziger sicherer Zug nach %s liefert Spalte und Zugmaske', (moves, col, lo, hi) => {
+    const generate = createMoveGenerator()
+    const { n, cols, bitsLo, bitsHi } = generate(new Board(moves))
+    expect([n, cols[0], bitsLo[0], bitsHi[0]]).toEqual([1, col, lo, hi])
+  })
+
+  test('gleiches Bit in beiden Woertern ergibt zwei sichere Zuege', () => {
+    const generate = createMoveGenerator()
+    const { n, cols } = generate(new Board('3444115737415373671634655677431155'))
+    expect(n).toBe(2)
+    expect([...cols.slice(0, n)].sort()).toEqual([1, 5])
+  })
+
   test('erkennt jede der 69 Viererlinien einzeln und ihre Blockade', () => {
     let lines = 0
     for (const [dc, dr] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
